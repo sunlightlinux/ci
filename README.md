@@ -52,10 +52,10 @@ On the controller, with the GitHub Branch Source plugin:
 2. Repository Sources: **GitHub Organization**, owner `sunlightlinux`,
    with a GitHub App or token credential (anonymous scans run into the
    API rate limit).
-3. Behaviours: discover branches; discover pull requests from origin;
-   pull requests from forks with trust **From users with Admin or Write
-   permission**, so that a fork cannot run its own `Jenkinsfile` on a
-   build machine.
+3. Behaviours: discover branches; discover pull requests from origin.
+   Do not discover pull requests from forks: the trust setting covers
+   the `Jenkinsfile` only, and `tools/check` would run from the fork's
+   tree on a build machine.
 4. Project Recipes: **Pipeline Jenkinsfile**, script path `Jenkinsfile`.
 5. Scan Organization Folder Triggers: periodically. The controller is
    not reachable from GitHub, so no webhook arrives.
