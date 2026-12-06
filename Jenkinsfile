@@ -9,6 +9,29 @@
 //
 // Packages are built only from the main branch of this repository. Any
 // other branch, and a pull request, stops after the Check stage.
+
+// Tells ntfy how a run ended. The topic is the secret, so the whole URL
+// (https://ntfy.sh/<topic>) is the Jenkins credential "ntfy-url", a secret
+// text. Without the credential, or when the message cannot be sent, the
+// log says so and the result of the run stays what it was.
+def ntfy(String what, String priority, String tags) {
+    try {
+        withCredentials([string(credentialsId: 'ntfy-url', variable: 'NTFY_URL')]) {
+            withEnv(["NTFY_WHAT=${what}", "NTFY_PRIORITY=${priority}", "NTFY_TAGS=${tags}"]) {
+                sh '''
+                    curl -fsS -m 15 -o /dev/null \
+                        -H "Title: $JOB_NAME #$BUILD_NUMBER $NTFY_WHAT" \
+                        -H "Priority: $NTFY_PRIORITY" -H "Tags: $NTFY_TAGS" \
+                        -H "Click: $BUILD_URL" \
+                        -d "$BUILD_URL" "$NTFY_URL"
+                '''
+            }
+        }
+    } catch (err) {
+        echo "ntfy: not sent (${err})"
+    }
+}
+
 pipeline {
     agent { label params.AGENT ?: 'sunlight' }
 
@@ -71,6 +94,16 @@ pipeline {
                     fi
                 '''
             }
+        }
+    }
+
+    // A message when a run fails, and one when the next good run follows it.
+    post {
+        failure {
+            script { ntfy('failed', 'high', 'x') }
+        }
+        fixed {
+            script { ntfy('is fixed', 'default', 'white_check_mark') }
         }
     }
 }

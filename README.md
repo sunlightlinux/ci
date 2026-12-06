@@ -51,6 +51,20 @@ repository. After changing `infra/build/slpkgs-build`, copy it to
 `/usr/local/bin` on the build machines; `tools/check` prints a note when
 the two differ.
 
+## Notifications
+
+A run that fails sends a message to ntfy, and so does the first good run
+after it. The topic is the secret, so the address is not in any
+repository: Jenkins holds it as the credential `ntfy-url`, a secret text
+with the whole URL (`https://ntfy.sh/<topic>`), stored in the
+`sunlightlinux` folder so that only its jobs can read it. Without the
+credential a run says so in its log and its result does not change. The
+agents need `curl`.
+
+The same block is in the `Jenkinsfile` of every repository the folder
+builds. Alertmanager on `monitor1` sends to the same topic; see
+[infra/README.md](infra/README.md).
+
 ## Jenkins: the Organization Folder
 
 On the controller, with the GitHub Branch Source plugin:
