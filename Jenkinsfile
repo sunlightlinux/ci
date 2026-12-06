@@ -37,7 +37,7 @@ pipeline {
     stages {
         stage('Check') {
             steps {
-                sh 'tools/check'
+                sh 'tools/check --strict'
             }
         }
 

@@ -1,27 +1,95 @@
 #!/bin/bash
 # check - what the pipeline's Check stage runs; also usable by hand.
 #
-# Usage: tools/check
+# Usage: tools/check [--strict]
 #
-# Parses every shell and Python script under infra/ without running it, and
-# fails if one does not parse. On a build machine it also says when an
-# installed script differs from the copy here: the pipeline runs the
-# installed one, so a change in this repository does nothing until it is
-# copied there. That is a notice, not a failure.
-set -euo pipefail
-cd "$(dirname "$0")/.."
+# Checks the files under infra/ and tools/ without running or installing
+# any of them:
+#
+#   - bash -n: every shell script
+#   - ShellCheck: every shell script but infra/build/tools, which are kept
+#     as they were used (infra/README.md)
+#   - python: every .py file parses
+#   - yaml: every .yml and .yaml file parses (needs python3-yaml)
+#   - promtool: monitor/prometheus.yml and the alert rules
+#   - amtool: monitor/alertmanager.yml
+#
+# A tool that is not installed is reported as SKIP. With --strict, which is
+# how the pipeline runs it, a skip is a failure: a check that did not run
+# must not look like one that passed.
+#
+# On a build machine it also says when an installed script differs from the
+# copy here: the pipeline runs the installed one, so a change in this
+# repository does nothing until it is copied there. That is a notice, not a
+# failure.
+set -uo pipefail
+cd "$(dirname "$0")/.." || exit 1
+
+strict=0
+case "${1:-}" in
+    --strict) strict=1 ;;
+    '') ;;
+    *) echo "usage: tools/check [--strict]" >&2; exit 2 ;;
+esac
 
 rc=0
-while read -r f; do
+fail() { echo "== FAIL $*" >&2; rc=1; }
+skip() { echo "== SKIP $*"; ((strict)) && rc=1; return 0; }
+have() { command -v "$1" >/dev/null 2>&1; }
+
+mapfile -t files < <(git ls-files infra tools)
+shell=() lint=() python=() yaml=()
+for f in "${files[@]}"; do
     case "$(head -n 1 "$f")" in
         '#!'*sh)
-            bash -n "$f" || { echo "== FAIL $f" >&2; rc=1; } ;;
-        *)
-            [[ "$f" == *.py ]] || continue
-            python3 -c 'import ast, sys; ast.parse(open(sys.argv[1]).read(), sys.argv[1])' "$f" \
-                || { echo "== FAIL $f" >&2; rc=1; } ;;
+            shell+=("$f")
+            [[ "$f" == infra/build/tools/* ]] || lint+=("$f") ;;
     esac
-done < <(git ls-files infra tools)
+    case "$f" in
+        *.py) python+=("$f") ;;
+        *.yml|*.yaml) yaml+=("$f") ;;
+    esac
+done
+
+for f in "${shell[@]}"; do
+    bash -n "$f" || fail "bash -n $f"
+done
+echo "== bash -n: ${#shell[@]} scripts"
+
+if have shellcheck; then
+    shellcheck "${lint[@]}" || fail "shellcheck"
+    echo "== shellcheck: ${#lint[@]} scripts"
+else
+    skip "shellcheck: not installed"
+fi
+
+for f in "${python[@]}"; do
+    python3 -c 'import ast, sys; ast.parse(open(sys.argv[1]).read(), sys.argv[1])' "$f" \
+        || fail "python $f"
+done
+echo "== python: ${#python[@]} files"
+
+if python3 -c 'import yaml' 2>/dev/null; then
+    for f in "${yaml[@]}"; do
+        python3 -c 'import sys, yaml; yaml.safe_load(open(sys.argv[1]))' "$f" || fail "yaml $f"
+    done
+    echo "== yaml: ${#yaml[@]} files"
+else
+    skip "yaml: python3 has no yaml module"
+fi
+
+if have promtool; then
+    promtool check config infra/monitor/prometheus.yml || fail "promtool check config"
+    promtool check rules infra/monitor/alerts.yml || fail "promtool check rules"
+else
+    skip "promtool: not installed"
+fi
+
+if have amtool; then
+    amtool check-config infra/monitor/alertmanager.yml || fail "amtool check-config"
+else
+    skip "amtool: not installed"
+fi
 
 for f in infra/build/slpkgs-build infra/build/sunlight-publish; do
     installed="/usr/local/bin/${f##*/}"
@@ -29,5 +97,5 @@ for f in infra/build/slpkgs-build infra/build/sunlight-publish; do
     cmp -s "$f" "$installed" || echo "== NOTE $installed differs from $f"
 done
 
-((rc == 0)) && echo "== OK scripts parse"
+((rc == 0)) && echo "== OK"
 exit $rc

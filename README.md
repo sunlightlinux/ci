@@ -15,7 +15,7 @@ other.
 | Path | What it is |
 |---|---|
 | `Jenkinsfile` | the pipeline; the Jenkins Organization Folder finds it here |
-| `tools/check` | parses the scripts under `infra/`; the pipeline's first stage, also usable by hand |
+| `tools/check` | checks the scripts and configuration files under `infra/`; the pipeline's first stage, also usable by hand |
 | `infra/` | what is installed on each machine, and how to rebuild one: see [infra/README.md](infra/README.md) |
 
 ## The pipeline
@@ -26,7 +26,7 @@ agent's own `slpkgs` tree. Nothing in it signs or publishes.
 
 | Stage | Runs on | Does |
 |---|---|---|
-| Check | every branch and pull request | `tools/check` |
+| Check | every branch and pull request | `tools/check --strict` |
 | Watch slpkgs next | `main` | checks out the tip of slpkgs' `next`, so that the poll notices a new one |
 | Build packages | `main` | `slpkgs-build --changed`, or `slpkgs-build <PACKAGES>` |
 
@@ -38,6 +38,13 @@ nothing.
 |---|---|---|
 | `PACKAGES` | empty | templates to build, separated by spaces, e.g. `slinit linux7.3`; empty builds what changed on `next` since the last successful run |
 | `AGENT` | `sunlight` | the build machine; `sunlight2` is the second one, with its own tree and its own record of what it built last |
+
+`tools/check` runs `bash -n` and ShellCheck on the shell scripts, parses
+the Python and YAML files, and gives the Prometheus configuration and
+alert rules to `promtool` and the Alertmanager configuration to `amtool`.
+A tool that is not installed is a skip by hand and a failure with
+`--strict`, so the build machines carry `shellcheck`, `python3-yaml`,
+`prometheus` and `alertmanager`, the last two for their tools alone.
 
 The pipeline runs the installed `slpkgs-build`, not the copy in this
 repository. After changing `infra/build/slpkgs-build`, copy it to
