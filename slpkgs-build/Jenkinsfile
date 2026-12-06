@@ -1,0 +1,22 @@
+pipeline {
+      agent { label 'sunlight' }
+      parameters {
+          string(name: 'PACKAGES', defaultValue: 'slinstaller',
+                 description: 'Pachete de construit, separate prin spațiu')
+      }
+      environment {
+          PACKAGES = "${params.PACKAGES}"
+      }
+      options {
+          timestamps()
+          timeout(time: 2, unit: 'HOURS')
+          disableConcurrentBuilds()
+      }
+      stages {
+          stage('Build') {
+              steps {
+                  sh 'slpkgs-build $PACKAGES'
+              }
+          }
+      }
+}

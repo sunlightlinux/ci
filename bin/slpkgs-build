@@ -1,0 +1,96 @@
+#!/bin/bash
+# slpkgs-build - build Sunlight packages in Jenkins' own slpkgs tree.
+#
+# Usage: slpkgs-build [--no-sync] <package>...
+#        slpkgs-build --changed
+#
+# The tree (~/slpkgs) follows origin/next, which is force-pushed: the script
+# fetches it and resets to it, so local commits in this tree are lost. Packages
+# land unsigned in ~/slpkgs/hostdir/binpkgs/next. Nothing here signs or
+# publishes: that stays a manual step in sluser's tree.
+#
+# --changed builds the packages whose srcpkgs/ directory differs between the
+# last tip this mode built successfully (refs/slpkgs/last-built) and the new
+# tip. When that is more than SLPKGS_MAX_CHANGED packages (default 15) the
+# branch was most likely rebased onto a newer Void, and only the packages of
+# the tip commit are built. A failed build leaves the reference where it was,
+# so the next run builds the same packages plus whatever came after.
+set -euo pipefail
+REF=refs/slpkgs/last-built
+MAX="${SLPKGS_MAX_CHANGED:-15}"
+
+usage() { echo "usage: slpkgs-build [--no-sync] <package>... | --changed" >&2; exit 2; }
+
+# srcpkgs paths on stdin -> names of the packages that own them, one per line
+owners() {
+    local name
+    cut -d/ -f2 | sort -u | while read -r name; do
+        [[ -L "srcpkgs/$name" ]] && name="$(readlink "srcpkgs/$name")"
+        [[ -f "srcpkgs/$name/template" ]] && echo "$name"
+    done | sort -u
+}
+
+build() {
+    local p rc=0
+    for p in "$@"; do
+        [[ -f "srcpkgs/$p/template" ]] || { echo "== FAIL $p: no such package" >&2; rc=1; continue; }
+        echo "== START $p $(date +%T)"
+        ./xbps-src clean "$p" >/dev/null 2>&1 || true
+        if ./xbps-src pkg "$p"; then echo "== OK $p $(date +%T)"; else echo "== FAIL $p $(date +%T)" >&2; rc=1; fi
+    done
+    return $rc
+}
+
+[[ $# -ge 1 ]] || usage
+cd "$HOME/slpkgs"
+
+# One build at a time: the tree has a single masterdir, and a second xbps-src
+# removing its build dependencies takes them away from the first.
+exec 9> "$HOME/.slpkgs-build.lock"
+if ! flock -n 9; then
+    echo "== another slpkgs-build is running in this tree, waiting for it"
+    flock 9
+fi
+
+if [[ "$1" == "--changed" ]]; then
+    [[ $# -eq 1 ]] || usage
+    git fetch -q --depth 2 origin next
+    new="$(git rev-parse FETCH_HEAD)"
+    old="$(git rev-parse -q --verify "$REF" || true)"
+    if [[ "$old" == "$new" ]]; then
+        echo "== nothing new: next is still $(git log --oneline -1 "$new")"
+        exit 0
+    fi
+    git reset -q --hard "$new"
+    echo "== slpkgs at $(git log --oneline -1)"
+    mapfile -t tip < <(git diff --name-only "$new^" "$new" -- srcpkgs | owners)
+    if [[ -n "$old" ]] && git cat-file -e "$old^{tree}" 2>/dev/null; then
+        mapfile -t pkgs < <(git diff --name-only "$old" "$new" -- srcpkgs | owners)
+        echo "== ${#pkgs[@]} package(s) changed since ${old:0:11}"
+        if (( ${#pkgs[@]} > MAX )); then
+            echo "== more than $MAX: taken as a rebase, building the tip commit's packages only"
+            pkgs=("${tip[@]}")
+        fi
+    else
+        echo "== no earlier build recorded: building the tip commit's packages"
+        pkgs=("${tip[@]}")
+    fi
+    if (( ${#pkgs[@]} == 0 )); then
+        echo "== no package to build"
+    else
+        echo "== to build: ${pkgs[*]}"
+        build "${pkgs[@]}"
+    fi
+    git update-ref "$REF" "$new"
+    exit 0
+fi
+
+sync=1
+if [[ "$1" == "--no-sync" ]]; then sync=0; shift; fi
+[[ $# -ge 1 && "$1" != -* ]] || usage
+if ((sync)); then
+    git fetch -q --depth 1 origin next
+    git reset -q --hard FETCH_HEAD
+fi
+echo "== slpkgs at $(git log --oneline -1)"
+build "$@"
