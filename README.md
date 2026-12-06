@@ -1,0 +1,81 @@
+# ci
+
+The continuous integration of Sunlight Linux: one Jenkins pipeline that
+builds packages with `xbps-src` on Sunlight build machines, and the
+scripts and settings of the machines that build, sign, publish and watch
+the distribution.
+
+Everything is built as an xbps package from a template in
+[slpkgs](https://github.com/sunlightlinux/slpkgs). There is no separate
+job for the kernel or for slinit: each is a template, built like any
+other.
+
+## Layout
+
+| Path | What it is |
+|---|---|
+| `Jenkinsfile` | the pipeline; the Jenkins Organization Folder finds it here |
+| `tools/check` | parses the scripts under `infra/`; the pipeline's first stage, also usable by hand |
+| `infra/` | what is installed on each machine, and how to rebuild one: see [infra/README.md](infra/README.md) |
+
+## The pipeline
+
+It runs on a Sunlight build machine and calls `slpkgs-build`
+(`infra/build/slpkgs-build`, installed on the agent), which builds in the
+agent's own `slpkgs` tree. Nothing in it signs or publishes.
+
+| Stage | Runs on | Does |
+|---|---|---|
+| Check | every branch and pull request | `tools/check` |
+| Watch slpkgs next | `main` | checks out the tip of slpkgs' `next`, so that the poll notices a new one |
+| Build packages | `main` | `slpkgs-build --changed`, or `slpkgs-build <PACKAGES>` |
+
+Every 15 minutes Jenkins polls slpkgs' `next` and this repository; a new
+commit in either starts a run. A run with nothing new on `next` builds
+nothing.
+
+| Parameter | Default | Meaning |
+|---|---|---|
+| `PACKAGES` | empty | templates to build, separated by spaces, e.g. `slinit linux7.3`; empty builds what changed on `next` since the last successful run |
+| `AGENT` | `sunlight` | the build machine; `sunlight2` is the second one, with its own tree and its own record of what it built last |
+
+The pipeline runs the installed `slpkgs-build`, not the copy in this
+repository. After changing `infra/build/slpkgs-build`, copy it to
+`/usr/local/bin` on the build machines; `tools/check` prints a note when
+the two differ.
+
+## Jenkins: the Organization Folder
+
+On the controller, with the GitHub Branch Source plugin:
+
+1. New Item, **Organization Folder**, named `sunlightlinux`.
+2. Repository Sources: **GitHub Organization**, owner `sunlightlinux`,
+   with a GitHub App or token credential (anonymous scans run into the
+   API rate limit).
+3. Behaviours: discover branches; discover pull requests from origin;
+   pull requests from forks with trust **From users with Admin or Write
+   permission**, so that a fork cannot run its own `Jenkinsfile` on a
+   build machine.
+4. Project Recipes: **Pipeline Jenkinsfile**, script path `Jenkinsfile`.
+5. Scan Organization Folder Triggers: periodically. The controller is
+   not reachable from GitHub, so no webhook arrives.
+
+The scan creates a multibranch project for each repository that has a
+`Jenkinsfile` at its root; this one becomes `sunlightlinux/ci`, with a
+job per branch. Parameters and the poll exist only after the first run
+of a branch: start `main` once by hand.
+
+Another repository of the organization joins by adding a `Jenkinsfile`
+at its root. To keep the folder to this repository alone, add the
+behaviour **Filter by name (with wildcards)** with `ci`.
+
+## Contributing
+
+Commits are signed off (`git commit -s`) and their subject starts with
+`CI:`. Run `tools/check` before committing. The organization's
+[contributing guide](https://github.com/sunlightlinux/.github/blob/main/CONTRIBUTING.md)
+covers the rest.
+
+## Licence
+
+Apache 2.0; see [LICENSE](LICENSE).

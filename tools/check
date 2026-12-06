@@ -1,0 +1,33 @@
+#!/bin/bash
+# check - what the pipeline's Check stage runs; also usable by hand.
+#
+# Usage: tools/check
+#
+# Parses every shell and Python script under infra/ without running it, and
+# fails if one does not parse. On a build machine it also says when an
+# installed script differs from the copy here: the pipeline runs the
+# installed one, so a change in this repository does nothing until it is
+# copied there. That is a notice, not a failure.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+rc=0
+while read -r f; do
+    case "$(head -n 1 "$f")" in
+        '#!'*sh)
+            bash -n "$f" || { echo "== FAIL $f" >&2; rc=1; } ;;
+        *)
+            [[ "$f" == *.py ]] || continue
+            python3 -c 'import ast, sys; ast.parse(open(sys.argv[1]).read(), sys.argv[1])' "$f" \
+                || { echo "== FAIL $f" >&2; rc=1; } ;;
+    esac
+done < <(git ls-files infra tools)
+
+for f in infra/build/slpkgs-build infra/build/sunlight-publish; do
+    installed="/usr/local/bin/${f##*/}"
+    [[ -f "$installed" ]] || continue
+    cmp -s "$f" "$installed" || echo "== NOTE $installed differs from $f"
+done
+
+((rc == 0)) && echo "== OK scripts parse"
+exit $rc
