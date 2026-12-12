@@ -2,8 +2,9 @@
 
 The continuous integration of Sunlight Linux: one Jenkins pipeline that
 builds packages with `xbps-src` on Sunlight build machines, and the
-scripts and settings of the machines that build, sign, publish and watch
-the distribution.
+script it runs there. The scripts and settings of the machines that
+build, sign, publish and watch the distribution are kept elsewhere, in a
+private repository.
 
 Everything is built as an xbps package from a template in
 [slpkgs](https://github.com/sunlightlinux/slpkgs). There is no separate
@@ -15,13 +16,13 @@ other.
 | Path | What it is |
 |---|---|
 | `Jenkinsfile` | the pipeline; the Jenkins Organization Folder finds it here |
-| `tools/check` | checks the scripts and configuration files under `infra/`; the pipeline's first stage, also usable by hand |
-| `infra/` | what is installed on each machine, and how to rebuild one: see [infra/README.md](infra/README.md) |
+| `bin/slpkgs-build` | builds templates in the agent's `slpkgs` tree; installed on the build machines as `/usr/local/bin/slpkgs-build` |
+| `tools/check` | checks the scripts under `bin/` and `tools/`; the pipeline's first stage, also usable by hand |
 
 ## The pipeline
 
 It runs on a Sunlight build machine and calls `slpkgs-build`
-(`infra/build/slpkgs-build`, installed on the agent), which builds in the
+(`bin/slpkgs-build`, installed on the agent), which builds in the
 agent's own `slpkgs` tree. Nothing in it signs or publishes.
 
 | Stage | Runs on | Does |
@@ -39,15 +40,12 @@ nothing.
 | `PACKAGES` | empty | templates to build, separated by spaces, e.g. `slinit linux7.3`; empty builds what changed on `next` since the last successful run |
 | `AGENT` | `sunlight` | the build machine; `sunlight2` is the second one, with its own tree and its own record of what it built last |
 
-`tools/check` runs `bash -n` and ShellCheck on the shell scripts, parses
-the Python and YAML files, and gives the Prometheus configuration and
-alert rules to `promtool` and the Alertmanager configuration to `amtool`.
-A tool that is not installed is a skip by hand and a failure with
-`--strict`, so the build machines carry `shellcheck`, `python3-yaml`,
-`prometheus` and `alertmanager`, the last two for their tools alone.
+`tools/check` runs `bash -n` and ShellCheck on the shell scripts. A tool
+that is not installed is a skip by hand and a failure with `--strict`, so
+the build machines carry `shellcheck`.
 
 The pipeline runs the installed `slpkgs-build`, not the copy in this
-repository. After changing `infra/build/slpkgs-build`, copy it to
+repository. After changing `bin/slpkgs-build`, copy it to
 `/usr/local/bin` on the build machines; `tools/check` prints a note when
 the two differ.
 
@@ -62,8 +60,7 @@ credential a run says so in its log and its result does not change. The
 agents need `curl`.
 
 The same block is in the `Jenkinsfile` of every repository the folder
-builds. Alertmanager on `monitor1` sends to the same topic; see
-[infra/README.md](infra/README.md).
+builds. The monitoring sends its alerts to the same topic.
 
 ## Jenkins: the Organization Folder
 

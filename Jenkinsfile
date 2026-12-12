@@ -1,7 +1,7 @@
 // The pipeline of sunlightlinux/ci, found by the Jenkins Organization Folder.
 //
 // It builds Sunlight packages with xbps-src on a Sunlight build machine,
-// through slpkgs-build (infra/build/slpkgs-build, installed on the agent).
+// through slpkgs-build (bin/slpkgs-build, installed on the agent).
 //
 //   PACKAGES empty  build the templates that changed on slpkgs' next since
 //                   the last successful run; this is what the poll starts
