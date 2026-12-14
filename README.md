@@ -42,6 +42,13 @@ nothing.
 | `PACKAGES` | empty | templates to build, separated by spaces, e.g. `slinit linux7.3`; empty builds what changed on `next` since the last successful run |
 | `AGENT` | `sunlight` | the build machine; `sunlight2` is the second one, with its own tree and its own record of what it built last |
 
+After every run `slpkgs-build` empties the tree's Go build cache
+(`hostdir/gocache-<libc>`) when it is above `SLPKGS_GOCACHE_MAX_GB` (default
+20; 0 turns it off): Go keeps what was used in the last five days, and
+builds of many Go packages filled 77 GB in a week. `slpkgs-build
+--prune-cache` does only that, with no fetch and no reset, so it can also
+run in a tree with local work, such as sluser's.
+
 `tools/check` runs `bash -n` and ShellCheck on the shell scripts. A tool
 that is not installed is a skip by hand and a failure with `--strict`, so
 the build machines carry `shellcheck`.

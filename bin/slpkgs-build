@@ -3,6 +3,7 @@
 #
 # Usage: slpkgs-build [--no-sync] <package>...
 #        slpkgs-build --changed
+#        slpkgs-build --prune-cache
 #
 # The tree (~/slpkgs) follows origin/next, which is force-pushed: the script
 # fetches it and resets to it, so local commits in this tree are lost. Packages
@@ -15,11 +16,36 @@
 # branch was most likely rebased onto a newer Void, and only the packages of
 # the tip commit are built. A failed build leaves the reference where it was,
 # so the next run builds the same packages plus whatever came after.
+#
+# Go's build cache (hostdir/gocache-<libc>, shared by every Go template) only
+# trims what was not used for five days, and builds of many Go packages fill
+# it faster than that: 77 GB in a week in one tree. After each run, and on its
+# own with --prune-cache, a cache larger than SLPKGS_GOCACHE_MAX_GB (default
+# 20; 0 turns this off) is emptied. Nothing is lost: the next Go build fills
+# it again, more slowly the first time. --prune-cache touches nothing else
+# (no fetch, no reset), so it is safe in a tree with local work, such as
+# sluser's.
 set -euo pipefail
 REF=refs/slpkgs/last-built
 MAX="${SLPKGS_MAX_CHANGED:-15}"
+GOCACHE_MAX_GB="${SLPKGS_GOCACHE_MAX_GB:-20}"
 
-usage() { echo "usage: slpkgs-build [--no-sync] <package>... | --changed" >&2; exit 2; }
+usage() { echo "usage: slpkgs-build [--no-sync] <package>... | --changed | --prune-cache" >&2; exit 2; }
+
+# Empties each hostdir/gocache-* above GOCACHE_MAX_GB. Run with the lock
+# held: a Go build writing to the cache must not run meanwhile.
+prune_gocache() {
+    local d kb
+    (( GOCACHE_MAX_GB > 0 )) || return 0
+    for d in hostdir/gocache-*; do
+        [[ -d "$d" ]] || continue
+        kb="$(du -xsk "$d" | cut -f1)"
+        if (( kb > GOCACHE_MAX_GB * 1024 * 1024 )); then
+            echo "== $d is $(awk -v k="$kb" 'BEGIN { printf "%.1f", k / 1048576 }') GB, above ${GOCACHE_MAX_GB} GB: emptying it"
+            find "$d" -mindepth 1 -delete
+        fi
+    done
+}
 
 # srcpkgs paths on stdin -> names of the packages that own them, one per line
 owners() {
@@ -42,6 +68,7 @@ build() {
 }
 
 [[ $# -ge 1 ]] || usage
+[[ "$GOCACHE_MAX_GB" =~ ^[0-9]+$ ]] || { echo "slpkgs-build: SLPKGS_GOCACHE_MAX_GB must be a whole number of GB, is '$GOCACHE_MAX_GB'" >&2; exit 2; }
 cd "$HOME/slpkgs"
 
 # One build at a time: the tree has a single masterdir, and a second xbps-src
@@ -52,6 +79,12 @@ if ! flock -n 9; then
     flock 9
 fi
 
+if [[ "$1" == "--prune-cache" ]]; then
+    [[ $# -eq 1 ]] || usage
+    prune_gocache
+    exit 0
+fi
+
 if [[ "$1" == "--changed" ]]; then
     [[ $# -eq 1 ]] || usage
     git fetch -q --depth 2 origin next
@@ -59,10 +92,12 @@ if [[ "$1" == "--changed" ]]; then
     old="$(git rev-parse -q --verify "$REF" || true)"
     if [[ "$old" == "$new" ]]; then
         echo "== nothing new: next is still $(git log --oneline -1 "$new")"
+        prune_gocache
         exit 0
     fi
     git reset -q --hard "$new"
     echo "== slpkgs at $(git log --oneline -1)"
+    rc=0
     mapfile -t tip < <(git diff --name-only "$new^" "$new" -- srcpkgs | owners)
     if [[ -n "$old" ]] && git cat-file -e "$old^{tree}" 2>/dev/null; then
         mapfile -t pkgs < <(git diff --name-only "$old" "$new" -- srcpkgs | owners)
@@ -79,8 +114,10 @@ if [[ "$1" == "--changed" ]]; then
         echo "== no package to build"
     else
         echo "== to build: ${pkgs[*]}"
-        build "${pkgs[@]}"
+        build "${pkgs[@]}" || rc=$?
     fi
+    prune_gocache
+    (( rc == 0 )) || exit "$rc"
     git update-ref "$REF" "$new"
     exit 0
 fi
@@ -93,4 +130,7 @@ if ((sync)); then
     git reset -q --hard FETCH_HEAD
 fi
 echo "== slpkgs at $(git log --oneline -1)"
-build "$@"
+rc=0
+build "$@" || rc=$?
+prune_gocache
+exit "$rc"
