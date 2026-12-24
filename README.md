@@ -59,9 +59,14 @@ second one waits for the first), and leaves unsigned packages in
 that tree is lost; that is why Jenkins has a tree of its own. When
 `--changed` finds more than `SLPKGS_MAX_CHANGED` packages (default 15),
 the branch was most likely rebased onto a newer Void, and only the
-packages of the tip commit are built. After a failed build the reference
-stays where it was, so the next run builds the same packages and whatever
-came after.
+packages of the tip commit are built. When that build succeeds the
+reference moves to the new tip all the same, so the other packages that
+changed are not built by a later run of this mode: they have to be built
+some other way (`slpkgs-build <package>...`). Only paths under `srcpkgs/` are
+looked at; a change elsewhere in the tree (`common/shlibs`, a build
+style) starts no build. After a failed build the reference stays where
+it was, so the next run builds the same packages and whatever came
+after.
 
 After every run `slpkgs-build` empties the tree's Go build cache
 (`hostdir/gocache-<libc>`) when it is above `SLPKGS_GOCACHE_MAX_GB` (default
