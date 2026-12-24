@@ -42,6 +42,27 @@ nothing.
 | `PACKAGES` | empty | templates to build, separated by spaces, e.g. `slinit linux7.3`; empty builds what changed on `next` since the last successful run |
 | `AGENT` | `sunlight` | the build machine; `sunlight2` is the second one, with its own tree and its own record of what it built last |
 
+## slpkgs-build
+
+It works in `~/slpkgs` of the user that runs it, one run at a time (a
+second one waits for the first), and leaves unsigned packages in
+`hostdir/binpkgs/next`.
+
+| Call | Does |
+|---|---|
+| `slpkgs-build <package>...` | fetches `next`, resets the tree to it, and builds the named templates. A package that fails does not stop the others; the exit status says that one did |
+| `slpkgs-build --no-sync <package>...` | the same without the fetch and the reset: builds the tree as it is |
+| `slpkgs-build --changed` | builds the packages whose `srcpkgs/` directory changed since the last tip this mode built with success, which it keeps in the tree as `refs/slpkgs/last-built` |
+| `slpkgs-build --prune-cache` | only empties the Go build cache when it is too large (below) |
+
+`next` is force-pushed, so the tree is reset to it and a local commit in
+that tree is lost; that is why Jenkins has a tree of its own. When
+`--changed` finds more than `SLPKGS_MAX_CHANGED` packages (default 15),
+the branch was most likely rebased onto a newer Void, and only the
+packages of the tip commit are built. After a failed build the reference
+stays where it was, so the next run builds the same packages and whatever
+came after.
+
 After every run `slpkgs-build` empties the tree's Go build cache
 (`hostdir/gocache-<libc>`) when it is above `SLPKGS_GOCACHE_MAX_GB` (default
 20; 0 turns it off): Go keeps what was used in the last five days, and
@@ -49,14 +70,19 @@ builds of many Go packages filled 77 GB in a week. `slpkgs-build
 --prune-cache` does only that, with no fetch and no reset, so it can also
 run in a tree with local work, such as sluser's.
 
-`tools/check` runs `bash -n` and ShellCheck on the shell scripts. A tool
-that is not installed is a skip by hand and a failure with `--strict`, so
-the build machines carry `shellcheck`.
-
 The pipeline runs the installed `slpkgs-build`, not the copy in this
 repository. After changing `bin/slpkgs-build`, copy it to
 `/usr/local/bin` on the build machines; `tools/check` prints a note when
 the two differ.
+
+## Checks
+
+`tools/check` runs `bash -n` and ShellCheck on the shell scripts. A tool
+that is not installed is a skip by hand and a failure with `--strict`, so
+the build machines carry `shellcheck`. Theirs (0.12) is the one that
+counts: it reports things an older ShellCheck on another machine does not
+know, such as a pipe into `grep -q` under `pipefail` (SC2337), so a clean
+run by hand elsewhere is not yet a clean pipeline.
 
 ## Notifications
 
